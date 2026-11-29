@@ -116,6 +116,7 @@ type Tunnel struct {
 type TunnelCreateRequest struct {
 	Name         string `json:"name"`
 	TunnelSecret string `json:"tunnel_secret"`
+	ConfigSrc    string `json:"config_src,omitempty"`
 }
 
 type TunnelCreateResponse struct {
@@ -135,6 +136,7 @@ func (c *CloudflareAPI) CreateTunnel(ctx context.Context, accountID, name string
 	req := TunnelCreateRequest{
 		Name:         name,
 		TunnelSecret: tunnelSecret,
+		ConfigSrc:    "cloudflare",
 	}
 
 	resp, err := c.doRequest(ctx, "POST", fmt.Sprintf("/accounts/%s/cfd_tunnel", accountID), req)
@@ -147,7 +149,31 @@ func (c *CloudflareAPI) CreateTunnel(ctx context.Context, accountID, name string
 		return nil, fmt.Errorf("failed to parse tunnel create response: %w", err)
 	}
 
+	// In modern Cloudflare API, result.token may be omitted on creation.
+	// If empty, fetch from the dedicated tunnel token endpoint.
+	if result.Token == "" && result.ID != "" {
+		token, tokenErr := c.GetTunnelToken(ctx, accountID, result.ID)
+		if tokenErr == nil && token != "" {
+			result.Token = token
+		}
+	}
+
 	return &result, nil
+}
+
+// GetTunnelToken fetches the runner token for a tunnel
+func (c *CloudflareAPI) GetTunnelToken(ctx context.Context, accountID, tunnelID string) (string, error) {
+	resp, err := c.doRequest(ctx, "GET", fmt.Sprintf("/accounts/%s/cfd_tunnel/%s/token", accountID, tunnelID), nil)
+	if err != nil {
+		return "", err
+	}
+
+	var token string
+	if err := json.Unmarshal(resp.Result, &token); err != nil {
+		return "", fmt.Errorf("failed to parse tunnel token response: %w", err)
+	}
+
+	return token, nil
 }
 
 func (c *CloudflareAPI) GetTunnel(ctx context.Context, accountID, tunnelID string) (*Tunnel, error) {
