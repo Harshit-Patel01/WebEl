@@ -24,12 +24,13 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise
   return response.json()
 }
 
-// Helper for tunnel API calls that require Cloudflare API key
+// Helper for tunnel API calls that require Cloudflare API key / token
 async function fetchTunnelApi<T>(endpoint: string, apiKey: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_PREFIX}${endpoint}`
   const headers = {
     'Content-Type': 'application/json',
     'X-CF-API-Key': apiKey,
+    'X-CF-API-Token': apiKey,
     ...options.headers,
   }
 
