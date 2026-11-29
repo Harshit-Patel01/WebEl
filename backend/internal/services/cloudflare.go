@@ -70,22 +70,41 @@ type Account struct {
 
 func (c *CloudflareAPI) ListAccounts(ctx context.Context) ([]Account, error) {
 	resp, err := c.doRequest(ctx, "GET", "/accounts", nil)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		var accounts []Account
+		if jsonErr := json.Unmarshal(resp.Result, &accounts); jsonErr == nil && len(accounts) > 0 {
+			return accounts, nil
+		}
 	}
 
-	var accounts []Account
-	if err := json.Unmarshal(resp.Result, &accounts); err != nil {
-		return nil, fmt.Errorf("failed to parse accounts: %w", err)
+	// Fallback: if token does not have Account Settings: Read, derive account from zones
+	zones, zErr := c.ListZones(ctx)
+	if zErr == nil && len(zones) > 0 {
+		seen := make(map[string]bool)
+		var accounts []Account
+		for _, z := range zones {
+			if z.Account.ID != "" && !seen[z.Account.ID] {
+				seen[z.Account.ID] = true
+				name := z.Account.Name
+				if name == "" {
+					name = z.Account.ID
+				}
+				accounts = append(accounts, Account{ID: z.Account.ID, Name: name})
+			}
+		}
+		if len(accounts) > 0 {
+			return accounts, nil
+		}
 	}
 
-	return accounts, nil
+	return []Account{}, nil
 }
 
 // Zone structures
 type Zone struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Account Account `json:"account"`
 }
 
 func (c *CloudflareAPI) ListZones(ctx context.Context) ([]Zone, error) {
