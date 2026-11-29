@@ -1,0 +1,12 @@
+.git
+.github
+assets
+**/node_modules
+frontend/.next
+frontend/out
+backend/logs
+backend/projects
+backend/*.db
+backend/opendeploy-*
+backend/static/frontend
+**/*.log
