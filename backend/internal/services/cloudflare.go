@@ -37,8 +37,9 @@ type cfResponse struct {
 }
 
 type cfError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code       int       `json:"code"`
+	Message    string    `json:"message"`
+	ErrorChain []cfError `json:"error_chain,omitempty"`
 }
 
 // Token verification
@@ -134,7 +135,7 @@ type Tunnel struct {
 
 type TunnelCreateRequest struct {
 	Name         string `json:"name"`
-	TunnelSecret string `json:"tunnel_secret"`
+	TunnelSecret string `json:"tunnel_secret,omitempty"`
 	ConfigSrc    string `json:"config_src,omitempty"`
 }
 
@@ -145,20 +146,30 @@ type TunnelCreateResponse struct {
 }
 
 func (c *CloudflareAPI) CreateTunnel(ctx context.Context, accountID, name string) (*TunnelCreateResponse, error) {
-	// Generate tunnel secret (32 random bytes, base64 encoded)
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("failed to generate tunnel secret: %w", err)
-	}
-	tunnelSecret := base64.StdEncoding.EncodeToString(secret)
-
+	// 1. Try modern remote configuration (config_src: "cloudflare") without tunnel_secret
 	req := TunnelCreateRequest{
-		Name:         name,
-		TunnelSecret: tunnelSecret,
-		ConfigSrc:    "cloudflare",
+		Name:      name,
+		ConfigSrc: "cloudflare",
 	}
 
 	resp, err := c.doRequest(ctx, "POST", fmt.Sprintf("/accounts/%s/cfd_tunnel", accountID), req)
+	if err != nil {
+		// Fallback: try with local tunnel_secret for legacy accounts
+		secret := make([]byte, 32)
+		if _, rErr := rand.Read(secret); rErr == nil {
+			tunnelSecret := base64.StdEncoding.EncodeToString(secret)
+			legacyReq := TunnelCreateRequest{
+				Name:         name,
+				TunnelSecret: tunnelSecret,
+			}
+			legacyResp, lErr := c.doRequest(ctx, "POST", fmt.Sprintf("/accounts/%s/cfd_tunnel", accountID), legacyReq)
+			if lErr == nil {
+				resp = legacyResp
+				err = nil
+			}
+		}
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -360,9 +371,13 @@ func (c *CloudflareAPI) doRequest(ctx context.Context, method, path string, body
 
 	if !cfResp.Success {
 		if len(cfResp.Errors) > 0 {
-			return nil, fmt.Errorf("cloudflare API error: %s (code %d)", cfResp.Errors[0].Message, cfResp.Errors[0].Code)
+			msg := fmt.Sprintf("cloudflare API error: %s (code %d) on %s %s", cfResp.Errors[0].Message, cfResp.Errors[0].Code, method, path)
+			if len(cfResp.Errors[0].ErrorChain) > 0 {
+				msg += fmt.Sprintf(" - %s", cfResp.Errors[0].ErrorChain[0].Message)
+			}
+			return nil, fmt.Errorf("%s", msg)
 		}
-		return nil, fmt.Errorf("cloudflare API request failed")
+		return nil, fmt.Errorf("cloudflare API request failed: %s", string(respBody))
 	}
 
 	return &cfResp, nil
