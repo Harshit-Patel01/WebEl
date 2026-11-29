@@ -33,7 +33,7 @@ const nginxTemplate = `server {
 
     # Frontend - reverse proxy to container
     location / {
-        proxy_pass http://localhost:{{.FrontendProxyPort}};
+        proxy_pass http://127.0.0.1:{{.FrontendProxyPort}};
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -44,7 +44,7 @@ const nginxTemplate = `server {
 
         # Cache static assets
         location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
-            proxy_pass http://localhost:{{.FrontendProxyPort}};
+            proxy_pass http://127.0.0.1:{{.FrontendProxyPort}};
             expires 30d;
             add_header Cache-Control "public, immutable";
         }
@@ -63,11 +63,26 @@ const nginxTemplate = `server {
             add_header Cache-Control "public, immutable";
         }
     }
+{{- else if .ProxyEnabled}}
+{{- $proxyTarget := .ProxyTarget}}
+{{- if eq $proxyTarget ""}}{{$proxyTarget = "127.0.0.1"}}{{- end}}
+
+    # Backend-only deployment - serve the API at the domain root
+    location / {
+        proxy_pass http://{{$proxyTarget}}:{{.ProxyPort}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
 {{- end}}
 
 {{- if .ProxyEnabled}}
 {{- $proxyTarget := .ProxyTarget}}
-{{- if eq $proxyTarget ""}}{{$proxyTarget = "localhost"}}{{end}}
+{{- if eq $proxyTarget ""}}{{$proxyTarget = "127.0.0.1"}}{{- end}}
 
     # WebSocket proxy
     location /ws {
@@ -87,7 +102,7 @@ const nginxTemplate = `server {
     # Strip /api/ prefix so backend receives requests at root paths
     # Example: /api/users -> backend receives /users
     location /api/ {
-        proxy_pass http://{{$proxyTarget}}:{{.ProxyPort}};
+        proxy_pass http://{{$proxyTarget}}:{{.ProxyPort}}/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -127,7 +142,7 @@ const frontendTemplate = `server {
 
     # Frontend - reverse proxy to container
     location / {
-        proxy_pass http://localhost:{{.FrontendProxyPort}};
+        proxy_pass http://127.0.0.1:{{.FrontendProxyPort}};
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -138,7 +153,7 @@ const frontendTemplate = `server {
 
         # Cache static assets
         location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
-            proxy_pass http://localhost:{{.FrontendProxyPort}};
+            proxy_pass http://127.0.0.1:{{.FrontendProxyPort}};
             expires 30d;
             add_header Cache-Control "public, immutable";
         }
@@ -179,7 +194,7 @@ const backendTemplate = `server {
 
 {{- if .ProxyEnabled}}
 {{- $proxyTarget := .ProxyTarget}}
-{{- if eq $proxyTarget ""}}{{$proxyTarget = "localhost"}}{{end}}
+{{- if eq $proxyTarget ""}}{{$proxyTarget = "127.0.0.1"}}{{end}}
 
     # WebSocket proxy
     location /ws {
@@ -199,7 +214,7 @@ const backendTemplate = `server {
     # Strip /api/ prefix so backend receives requests at root paths
     # Example: /api/users -> backend receives /users
     location /api/ {
-        proxy_pass http://{{$proxyTarget}}:{{.ProxyPort}};
+        proxy_pass http://{{$proxyTarget}}:{{.ProxyPort}}/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
