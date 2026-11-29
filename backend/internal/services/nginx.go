@@ -20,8 +20,8 @@ import (
 )
 
 type NginxSiteConfig struct {
-	Domain string `json:"domain"`
-	FrontendPath string `json:"frontend_path"`
+	Domain               string `json:"domain"`
+	FrontendPath         string `json:"frontend_path"`
 	ListenPort           int    `json:"listen_port"`
 	ProxyEnabled         bool   `json:"proxy_enabled"`
 	ProxyPort            int    `json:"proxy_port"`
@@ -102,32 +102,40 @@ func (n *NginxService) WriteConfig(siteName, configContent string) error {
 	// Write to temp file first, then rename (atomic)
 	tmpPath := availablePath + ".tmp"
 	if err := os.WriteFile(tmpPath, []byte(configContent), 0644); err != nil {
-		// Try with sudo
-		result, sudoErr := n.runner.Run(context.Background(), exec.RunOpts{
+		// Fall back to sudo. The content must be passed on stdin: running
+		// `sudo tee <path>` with no stdin truncates the file and leaves an
+		// empty config behind.
+		res, sudoErr := n.runner.RunWithStdin(context.Background(), exec.RunOpts{
 			JobType: "nginx_write_config",
 			Command: "/usr/bin/sudo",
-			Args:    []string{"/usr/bin/tee", availablePath},
+			Args:    []string{"/usr/bin/tee", tmpPath},
 			Timeout: 10 * time.Second,
-		})
-		if sudoErr != nil || !result.Success {
+		}, strings.NewReader(configContent))
+		if sudoErr != nil || !res.Success {
 			return fmt.Errorf("writing nginx config: %w (sudo also failed)", err)
 		}
-		// Create symlink
+	}
+
+	// Atomic rename
+	if err := os.Rename(tmpPath, availablePath); err != nil {
+		n.runner.Run(context.Background(), exec.RunOpts{
+			JobType: "nginx_rename",
+			Command: "/usr/bin/sudo",
+			Args:    []string{"/usr/bin/mv", tmpPath, availablePath},
+			Timeout: 5 * time.Second,
+		})
+	}
+
+	// Create symlink to sites-enabled
+	os.Remove(enabledPath) // remove old symlink if exists
+	if err := os.Symlink(availablePath, enabledPath); err != nil {
 		n.runner.Run(context.Background(), exec.RunOpts{
 			JobType: "nginx_symlink",
 			Command: "/usr/bin/sudo",
 			Args:    []string{"/usr/bin/ln", "-sf", availablePath, enabledPath},
 			Timeout: 5 * time.Second,
 		})
-		return nil
 	}
-
-	// Atomic rename
-	os.Rename(tmpPath, availablePath)
-
-	// Create symlink to sites-enabled
-	os.Remove(enabledPath) // remove old symlink if exists
-	os.Symlink(availablePath, enabledPath)
 
 	return nil
 }
