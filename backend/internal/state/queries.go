@@ -142,6 +142,11 @@ func (db *DB) UpdateDeploy(d *Deploy) error {
 	return err
 }
 
+func (db *DB) DeleteDeploy(id string) error {
+	_, err := db.conn.Exec("DELETE FROM deploys WHERE id = ?", id)
+	return err
+}
+
 func (db *DB) GetDeploy(id string) (*Deploy, error) {
 	d := &Deploy{}
 	var isBackend int

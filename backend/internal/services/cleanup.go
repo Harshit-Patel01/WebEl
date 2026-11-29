@@ -20,6 +20,8 @@ type CleanupReport struct {
 	DanglingImagesRemoved   int      `json:"dangling_images_removed"`
 	StaleDeploysFixed       int      `json:"stale_deploys_fixed"`
 	ClonedReposRemoved      int      `json:"cloned_repos_removed"`
+	DeploysPruned           int      `json:"deploys_pruned"`
+	ContainersPruned        int      `json:"containers_pruned"`
 	Errors                  []string `json:"errors,omitempty"`
 }
 
@@ -50,17 +52,23 @@ func (c *CleanupService) RunFullCleanup(ctx context.Context) *CleanupReport {
 	staleFixed := c.FixStaleDeployments(ctx)
 	report.StaleDeploysFixed = staleFixed
 
-	// 2. Clean orphan containers
+	// 2. Prune duplicate deploy history and old containers, keeping only the
+	// live release for each project.
+	deploysPruned, containersPruned := c.PruneAllProjectHistory(ctx)
+	report.DeploysPruned = deploysPruned
+	report.ContainersPruned = containersPruned
+
+	// 3. Clean orphan containers
 	orphansRemoved, errs := c.CleanupOrphanContainers(ctx)
 	report.OrphanContainersRemoved = orphansRemoved
 	report.Errors = append(report.Errors, errs...)
 
-	// 3. Clean dangling images
+	// 4. Clean dangling images
 	imagesRemoved, errs := c.CleanupDanglingImages(ctx)
 	report.DanglingImagesRemoved = imagesRemoved
 	report.Errors = append(report.Errors, errs...)
 
-	// 4. Clean orphaned cloned repositories
+	// 5. Clean orphaned cloned repositories
 	reposRemoved, errs := c.CleanupOrphanRepos(ctx)
 	report.ClonedReposRemoved = reposRemoved
 	report.Errors = append(report.Errors, errs...)
@@ -70,6 +78,8 @@ func (c *CleanupService) RunFullCleanup(ctx context.Context) *CleanupReport {
 		zap.Int("danglingImages", report.DanglingImagesRemoved),
 		zap.Int("staleDeploysFixed", report.StaleDeploysFixed),
 		zap.Int("clonedReposRemoved", report.ClonedReposRemoved),
+		zap.Int("deploysPruned", report.DeploysPruned),
+		zap.Int("containersPruned", report.ContainersPruned),
 		zap.Int("errors", len(report.Errors)),
 	)
 
@@ -116,6 +126,121 @@ func (c *CleanupService) FixStaleDeployments(ctx context.Context) int {
 	}
 
 	return fixed
+}
+
+// PruneProjectHistory keeps only the live deployment for a project and removes
+// older deploy records/logs. Containers created before the newest successful
+// deploy are stopped and deleted. It returns (deploysDeleted, containersDeleted).
+func (c *CleanupService) PruneProjectHistory(ctx context.Context, projectID string) (int, int) {
+	deploys, err := c.db.ListDeploysByProject(projectID)
+	if err != nil || len(deploys) == 0 {
+		return 0, 0
+	}
+
+	// Never prune while a deploy is still in flight.
+	latest := deploys[0]
+	if latest.Status == "running" || latest.Status == "pending" {
+		return 0, 0
+	}
+
+	// The newest successful deploy defines the live release. If the latest
+	// attempt failed, keep that failure record alongside the last success so
+	// the dashboard still shows what broke.
+	var latestSuccess *state.Deploy
+	for i := range deploys {
+		if deploys[i].Status == "success" {
+			latestSuccess = &deploys[i]
+			break
+		}
+	}
+	if latestSuccess == nil {
+		return 0, 0
+	}
+
+	keep := map[string]bool{latestSuccess.ID: true}
+	if latest.Status == "failed" {
+		keep[latest.ID] = true
+	}
+
+	deploysDeleted := 0
+	for _, d := range deploys {
+		if keep[d.ID] {
+			continue
+		}
+		if err := c.db.DeleteDeployLogs(d.ID); err != nil {
+			c.logger.Warn("failed to delete old deploy logs",
+				zap.String("deployId", d.ID),
+				zap.Error(err),
+			)
+		}
+		if err := c.db.DeleteDeploy(d.ID); err != nil {
+			c.logger.Error("failed to delete old deploy",
+				zap.String("deployId", d.ID),
+				zap.Error(err),
+			)
+			continue
+		}
+		deploysDeleted++
+	}
+
+	// Containers created before the live release started are leftovers.
+	containersDeleted := 0
+	for _, pid := range []string{projectID, projectID + "-frontend", projectID + "-backend"} {
+		containers, err := c.db.ListContainersByProject(pid)
+		if err != nil {
+			continue
+		}
+		for _, container := range containers {
+			if !container.CreatedAt.Before(latestSuccess.StartedAt) {
+				continue
+			}
+			c.logger.Info("removing container from an older release",
+				zap.String("projectId", projectID),
+				zap.String("containerName", container.Name),
+			)
+			c.removeAllProxyDevices(ctx, container.ContainerID)
+			c.runner.Run(ctx, exec.RunOpts{
+				JobType: "lxd_stop",
+				Command: "lxc",
+				Args:    []string{"stop", container.ContainerID, "--force"},
+				Timeout: 30 * time.Second,
+			})
+			c.runner.Run(ctx, exec.RunOpts{
+				JobType: "lxd_delete",
+				Command: "lxc",
+				Args:    []string{"delete", "--force", container.ContainerID},
+				Timeout: 30 * time.Second,
+			})
+			if err := c.db.DeleteContainer(container.ID); err != nil {
+				c.logger.Error("failed to delete old container record",
+					zap.String("containerId", container.ID),
+					zap.Error(err),
+				)
+				continue
+			}
+			containersDeleted++
+		}
+	}
+
+	return deploysDeleted, containersDeleted
+}
+
+// PruneAllProjectHistory runs PruneProjectHistory for every project.
+func (c *CleanupService) PruneAllProjectHistory(ctx context.Context) (int, int) {
+	projects, err := c.db.ListProjects()
+	if err != nil {
+		c.logger.Error("failed to list projects for history pruning", zap.Error(err))
+		return 0, 0
+	}
+
+	totalDeploys := 0
+	totalContainers := 0
+	for _, project := range projects {
+		deploys, containers := c.PruneProjectHistory(ctx, project.ID)
+		totalDeploys += deploys
+		totalContainers += containers
+	}
+	return totalDeploys, totalContainers
 }
 
 // CleanupOrphanContainers finds LXD containers with opendeploy- prefix that aren't tracked in the DB

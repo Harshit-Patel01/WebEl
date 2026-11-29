@@ -57,6 +57,7 @@ func NewRouter(cfg *config.Config, db *state.DB, hub *ws.Hub, runner *exec.Runne
 	deploySvc.SetNginxService(nginxSvc)
 	deploySvc.SetContainerService(containerSvc)
 	deploySvc.SetLXDService(lxdSvc)
+	deploySvc.SetCleanupService(cleanupSvc)
 
 	// Keep the in-memory log ring fresh. Reads happen on a fixed interval so the
 	// dashboard does not trigger a journalctl run per page load.
