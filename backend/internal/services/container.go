@@ -167,7 +167,9 @@ func (c *ContainerService) StartContainer(ctx context.Context, projectID, projec
 		Command: "lxc",
 		Args: []string{
 			"config", "device", "add", containerID, proxyDeviceName, "proxy",
-			fmt.Sprintf("listen=tcp:0.0.0.0:%d", hostPort),
+			// Loopback only so the app is reachable solely via host nginx,
+			// never as a direct IP:port from the LAN.
+			fmt.Sprintf("listen=tcp:127.0.0.1:%d", hostPort),
 			fmt.Sprintf("connect=tcp:127.0.0.1:%d", containerPort),
 		},
 		Timeout: 10 * time.Second,

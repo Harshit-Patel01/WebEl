@@ -785,7 +785,9 @@ func (l *LXDService) SetupPortProxy(ctx context.Context, containerID string, con
 		"config", "device", "add", containerID,
 		fmt.Sprintf("proxy-%d", containerPort),
 		"proxy",
-		fmt.Sprintf("listen=tcp:0.0.0.0:%d", hostPort),
+		// Bind to loopback only: apps are reached through the host nginx
+		// (domain-routed) and must not be exposed as IP:port on the LAN.
+		fmt.Sprintf("listen=tcp:127.0.0.1:%d", hostPort),
 		fmt.Sprintf("connect=tcp:127.0.0.1:%d", containerPort),
 	}
 
@@ -855,7 +857,8 @@ func (l *LXDService) UpdatePortMapping(ctx context.Context, containerID string, 
 			"config", "device", "add", containerID,
 			newDeviceName,
 			"proxy",
-			fmt.Sprintf("listen=tcp:0.0.0.0:%d", newHostPort),
+			// Loopback only, same reason as SetupPortProxy.
+			fmt.Sprintf("listen=tcp:127.0.0.1:%d", newHostPort),
 			fmt.Sprintf("connect=tcp:127.0.0.1:%d", newContainerPort),
 		},
 		Timeout: 10 * time.Second,
