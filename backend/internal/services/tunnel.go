@@ -133,7 +133,7 @@ func (t *TunnelService) SetupTunnel(ctx context.Context, req TunnelSetupRequest)
 	}
 
 	// Step 2: Create tunnel via API
-	t.logger.Info("creating tunnel via Cloudflare API", zap.String("name", req.TunnelName))
+	t.logger.Info("creating tunnel via Cloudflare API", zap.String("name", req.TunnelName), zap.String("accountID", req.AccountID), zap.String("zoneID", req.ZoneID))
 	tunnelResp, err := cfAPI.CreateTunnel(ctx, req.AccountID, req.TunnelName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create tunnel: %w", err)
