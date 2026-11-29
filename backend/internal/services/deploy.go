@@ -60,6 +60,10 @@ mkdir -p /etc/nginx/http.d /run/nginx
 
 echo "SETUP: Node.js $(node --version) and npm $(npm --version) installed"
 
+# Prevent Node from running out of heap memory during Next.js/Webpack builds
+echo 'export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}"' >> /etc/profile.d/node_memory.sh
+echo 'export NEXT_TELEMETRY_DISABLED=1' >> /etc/profile.d/node_memory.sh
+
 # Configure npm
 npm config set registry https://registry.npmjs.org/
 npm config set fetch-retries 5
@@ -83,6 +87,10 @@ echo "SETUP: apk update done"
 apk add --no-cache git bash ca-certificates iproute2 nodejs npm
 
 echo "SETUP: Node.js $(node --version) and npm $(npm --version) installed"
+
+# Prevent Node from running out of heap memory during Next.js/Webpack builds
+echo 'export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}"' >> /etc/profile.d/node_memory.sh
+echo 'export NEXT_TELEMETRY_DISABLED=1' >> /etc/profile.d/node_memory.sh
 
 # Configure npm
 npm config set registry https://registry.npmjs.org/
@@ -147,6 +155,7 @@ type DeployService struct {
 	broadcaster   exec.Broadcaster
 	portAllocator *PortAllocator
 	perfOptimizer *PerformanceOptimizer
+	cleanup       *CleanupService
 }
 
 // DeployOptions contains optional runtime configuration for a deployment
@@ -187,6 +196,11 @@ func (d *DeployService) SetContainerService(container *ContainerService) {
 // SetLXDService sets the LXD service for managing LXD containers
 func (d *DeployService) SetLXDService(lxd *LXDService) {
 	d.lxd = lxd
+}
+
+// SetCleanupService sets the cleanup service used to prune old deploy history.
+func (d *DeployService) SetCleanupService(cleanup *CleanupService) {
+	d.cleanup = cleanup
 }
 
 // SetBroadcaster sets the WebSocket broadcaster for deploy phase updates.
@@ -407,7 +421,7 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 			// Fix npm cache before install
 			fixNpmCmd := "rm -rf /root/.npm /tmp/npm-* /root/.npm-* 2>/dev/null || true && mkdir -p /root/.npm"
 			d.lxd.RunCommandInContainer(deployCtx, frontendContainerInfo.ID, fixNpmCmd)
-			frontendBuildCmd := "npm install --legacy-peer-deps --prefer-offline --no-audit && npm run build"
+			frontendBuildCmd := "export NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=2048}\" && export NEXT_TELEMETRY_DISABLED=1 && npm install --legacy-peer-deps --prefer-offline --no-audit && npm run build"
 			frontendBuildResult, frontendBuildErr := d.lxd.RunCommandInContainerWithOptions(deployCtx, frontendContainerInfo.ID, frontendBuildCmd, ExecOptions{
 				WorkDir: frontendWorkDir,
 				Timeout: 30 * time.Minute,
@@ -610,6 +624,12 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 				})
 			}
 			d.broadcastPhase(deployID, "done", "Full Stack deploy complete!")
+
+			// Prune older deploy records and dangling containers so only the
+			// live release is kept.
+			if d.cleanup != nil {
+				d.cleanup.PruneProjectHistory(context.Background(), project.ID)
+			}
 			return
 		}
 
@@ -621,24 +641,19 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 		d.broadcastPhase(deployID, "build", "Building project...")
 		logToDB("stdout", "Starting build process...")
 
-		isBackend := IsBackendFramework(framework)
+		// The framework is detected after the repo is cloned inside the
+		// container, so the deployment mode is not known yet. It is resolved
+		// and logged right after detection below.
+		isBackend := false
 		useLXD := true // Always use LXD for all deployments
-
-		logToDB("stdout", fmt.Sprintf("Deployment mode: %s (LXD: %v)", map[bool]string{true: "backend", false: "frontend"}[isBackend], useLXD))
 
 		if useLXD {
 			// LXD path for ALL deployments (frontend and backend)
 			logToDB("stdout", "Creating LXD container...")
 
-			// Frontend containers always expose port 80 internally.
-			// Backend containers expose their framework default port.
-			containerPort := 80 // Frontend serve port
-			if isBackend {
-				containerPort = GetDefaultPort(framework)
-				if project.LocalPort > 0 {
-					containerPort = project.LocalPort
-				}
-			}
+			// Frontend containers expose port 80 internally; backend containers
+			// expose their framework default port (resolved after detection).
+			containerPort := 80
 
 			// installCmd and startCmd will be set after framework detection below
 			var startCmd string
@@ -717,8 +732,14 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 			// Use the LXD service's framework detection helper
 			framework = d.lxd.DetectFrameworkInContainer(deployCtx, containerInfo.ID, workDir)
 
-			if !IsSupportedFrontendFramework(framework) {
-				logToDB("stderr", fmt.Sprintf("Unsupported project type '%s'. This build pipeline supports Next.js and React frontends only.", framework))
+			// Store framework info on the deploy record before validation so a
+			// rejected project still shows what was detected.
+			deploy.Framework = string(framework)
+			deploy.IsBackend = IsBackendFramework(framework)
+			isBackend = deploy.IsBackend
+
+			if !IsSupportedFrontendFramework(framework) && !IsBackendFramework(framework) {
+				logToDB("stderr", fmt.Sprintf("Unsupported project type '%s'. Supported frontends: Next.js, React, Vite. Supported backends: Node, Express, Fastify, NestJS, Flask, Django, FastAPI, Go.", framework))
 				d.failDeploy(deploy, fmt.Sprintf("unsupported framework: %s", framework))
 				return
 			}
@@ -728,16 +749,7 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 				zap.String("framework", string(framework)),
 			)
 			logToDB("stdout", fmt.Sprintf("Detected framework: %s", framework))
-
-			d.logger.Info("detected framework",
-				zap.String("projectId", project.ID),
-				zap.String("framework", string(framework)),
-			)
-			logToDB("stdout", fmt.Sprintf("Detected framework: %s", framework))
-
-			// Store framework info on the deploy record
-			deploy.Framework = string(framework)
-			deploy.IsBackend = IsBackendFramework(framework)
+			logToDB("stdout", fmt.Sprintf("Deployment mode: %s (LXD: %v)", map[bool]string{true: "backend", false: "frontend"}[isBackend], useLXD))
 
 			// Write environment variables to .env file BEFORE dependency installation
 			// so they're available during npm install / pip install
@@ -977,7 +989,7 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 
 				if buildCmd != "" {
 					logToDB("stdout", fmt.Sprintf("Running: cd %s && %s", workDir, buildCmd))
-					buildProjectCmd := fmt.Sprintf("cd %s && %s", workDir, buildCmd)
+					buildProjectCmd := fmt.Sprintf("export NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=2048}\" && export NEXT_TELEMETRY_DISABLED=1 && cd %s && %s", workDir, buildCmd)
 					buildResult, buildErr := d.lxd.RunCommandInContainer(deployCtx, containerInfo.ID, buildProjectCmd)
 
 					// Log build output
@@ -1194,6 +1206,12 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 				})
 			}
 			d.broadcastPhase(deployID, "done", "Deploy complete!")
+
+			// Prune older deploy records and dangling containers so only the
+			// live release is kept.
+			if d.cleanup != nil {
+				d.cleanup.PruneProjectHistory(context.Background(), project.ID)
+			}
 		}
 	}()
 
