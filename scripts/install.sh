@@ -1,4 +1,4 @@
-!/usr/bin/env bash
+#!/usr/bin/env bash
 # OpenDeploy one-command host bootstrap for Raspberry Pi / Debian / Ubuntu.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Harshit-Patel01/WebEl/main/scripts/install.sh | sudo bash
@@ -235,6 +235,54 @@ init_lxd() {
       warn "LXD still has no default storage pool; deploys that use LXD will fail."
     fi
   fi
+}
+
+# Docker sets the host FORWARD policy to DROP and only accepts its own bridges.
+# LXD accepts lxdbr0 in its own nftables table, but a DROP in any base chain
+# wins, so LXD containers lose outbound internet and every deploy fails at
+# `git clone` / `npm install`. Add an explicit accept for lxdbr0 to Docker's
+# DOCKER-USER chain and persist it across reboots (and Docker restarts).
+configure_lxd_docker_forwarding() {
+  if ! command -v iptables >/dev/null 2>&1; then
+    return
+  fi
+
+  local script="/usr/local/sbin/lxd-docker-coexist.sh"
+  cat > "${script}" <<'FIX'
+#!/bin/sh
+# Allow LXD bridge traffic through Docker's FORWARD chain (idempotent).
+set -e
+# Docker is not installed/running: nothing to reconcile.
+if ! iptables -L DOCKER-USER -n >/dev/null 2>&1; then
+    exit 0
+fi
+iptables -C DOCKER-USER -i lxdbr0 -j ACCEPT 2>/dev/null || \
+    iptables -I DOCKER-USER 1 -i lxdbr0 -j ACCEPT
+iptables -C DOCKER-USER -o lxdbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+    iptables -I DOCKER-USER 2 -o lxdbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+FIX
+  chmod 755 "${script}"
+
+  local unit="/etc/systemd/system/lxd-docker-coexist.service"
+  cat > "${unit}" <<'UNIT'
+[Unit]
+Description=Allow LXD bridge traffic through Docker's FORWARD chain
+After=docker.service network-online.target
+PartOf=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lxd-docker-coexist.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  log "Reconciling Docker FORWARD rules with LXD (lxdbr0)..."
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now lxd-docker-coexist.service 2>/dev/null || true
 }
 
 resolve_binary() {
@@ -606,6 +654,7 @@ main() {
 
   install_packages
   init_lxd
+  configure_lxd_docker_forwarding
 
   local bin
   bin="$(resolve_binary "${arch}")"
