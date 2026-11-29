@@ -319,6 +319,21 @@ func (c *CloudflareAPI) DeleteDNSRecord(ctx context.Context, zoneID, recordID st
 	return err
 }
 
+// UpdateDNSRecord updates an existing DNS record by ID
+func (c *CloudflareAPI) UpdateDNSRecord(ctx context.Context, zoneID, recordID string, req DNSRecordCreateRequest) (*DNSRecord, error) {
+	resp, err := c.doRequest(ctx, "PATCH", fmt.Sprintf("/zones/%s/dns_records/%s", zoneID, recordID), req)
+	if err != nil {
+		return nil, err
+	}
+
+	var record DNSRecord
+	if err := json.Unmarshal(resp.Result, &record); err != nil {
+		return nil, fmt.Errorf("failed to parse DNS record: %w", err)
+	}
+
+	return &record, nil
+}
+
 // GetDNSRecord retrieves a specific DNS record by ID
 func (c *CloudflareAPI) GetDNSRecord(ctx context.Context, zoneID, recordID string) (*DNSRecord, error) {
 	resp, err := c.doRequest(ctx, "GET", fmt.Sprintf("/zones/%s/dns_records/%s", zoneID, recordID), nil)

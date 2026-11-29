@@ -143,21 +143,32 @@ func (t *TunnelService) SetupTunnel(ctx context.Context, req TunnelSetupRequest)
 
 	// Step 3: Create DNS record
 	fullDomain := fmt.Sprintf("%s.%s", req.Subdomain, req.Domain)
-	t.logger.Info("creating DNS record", zap.String("domain", fullDomain))
+	if req.Subdomain == "" || req.Subdomain == "@" {
+		fullDomain = req.Domain
+	}
+	t.logger.Info("creating DNS record", zap.String("domain", fullDomain), zap.String("zoneID", req.ZoneID))
 
 	dnsRecord := DNSRecordCreateRequest{
 		Type:    "CNAME",
-		Name:    req.Subdomain,
+		Name:    fullDomain,
 		Content: fmt.Sprintf("%s.cfargotunnel.com", tunnelResp.ID),
 		Proxied: true,
 		TTL:     1,
 	}
 
-	dnsResp, err := cfAPI.CreateDNSRecord(ctx, req.ZoneID, dnsRecord)
-	if err != nil {
+	var dnsResp *DNSRecord
+	var dnsErr error
+	existingRecords, listErr := cfAPI.ListDNSRecords(ctx, req.ZoneID, fullDomain)
+	if listErr == nil && len(existingRecords) > 0 {
+		t.logger.Info("updating existing DNS record", zap.String("recordID", existingRecords[0].ID))
+		dnsResp, dnsErr = cfAPI.UpdateDNSRecord(ctx, req.ZoneID, existingRecords[0].ID, dnsRecord)
+	} else {
+		dnsResp, dnsErr = cfAPI.CreateDNSRecord(ctx, req.ZoneID, dnsRecord)
+	}
+	if dnsErr != nil {
 		// If DNS creation fails, try to clean up the tunnel
 		_ = cfAPI.DeleteTunnel(ctx, req.AccountID, tunnelResp.ID)
-		return nil, fmt.Errorf("failed to create DNS record: %w", err)
+		return nil, fmt.Errorf("failed to create DNS record: %w", dnsErr)
 	}
 
 	// Step 4: Save to database (before writing config)
