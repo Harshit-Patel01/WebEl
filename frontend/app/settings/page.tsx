@@ -496,7 +496,15 @@ export default function SettingsPage() {
                       ) : (
                         <div className="space-y-3 max-w-md">
                           <p className="font-mono text-[11px] text-text-secondary mb-2">
-                            No Cloudflare API token configured. Add one to manage tunnels.
+                            No Cloudflare API token configured.{' '}
+                            <a
+                              href="https://dash.cloudflare.com/profile/api-tokens"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-accent-lime underline hover:text-accent-lime-muted"
+                            >
+                              Create a custom API token on Cloudflare &rarr;
+                            </a>
                           </p>
                           <input
                             type="text"
