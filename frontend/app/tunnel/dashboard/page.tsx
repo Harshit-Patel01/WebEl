@@ -87,16 +87,32 @@ export default function TunnelDashboardPage() {
         return
       }
 
-      const accountsResult = await tunnelApi.getAccounts(inputApiKey)
+      let accountsResult = await tunnelApi.getAccounts(inputApiKey)
+      const zonesResult = await tunnelApi.getZones(inputApiKey).catch(() => [])
+
+      if (accountsResult.length === 0 && zonesResult.length > 0) {
+        // Fallback: extract accounts from zones if token only has zone permissions
+        const seen = new Set<string>()
+        const extracted: { id: string; name: string }[] = []
+        for (const z of zonesResult as any[]) {
+          if (z.account?.id && !seen.has(z.account.id)) {
+            seen.add(z.account.id)
+            extracted.push({ id: z.account.id, name: z.account.name || z.account.id })
+          }
+        }
+        if (extracted.length > 0) {
+          accountsResult = extracted
+        }
+      }
+
       if (accountsResult.length === 0) {
-        setError('No Cloudflare accounts found for this token')
+        setError('No Cloudflare accounts found. Your token only has Zone permissions. In Cloudflare Dashboard, edit your token and add Account permissions: "Account > Cloudflare Tunnel > Edit" and "Account > Account Settings > Read".')
         setValidating(false)
         return
       }
 
-      const zonesResult = await tunnelApi.getZones(inputApiKey)
       if (zonesResult.length === 0) {
-        setError('No domains found on this Cloudflare account. Add a domain to Cloudflare first.')
+        setError('No domains found on this Cloudflare account. Add a domain to Cloudflare first or ensure token has "Zone > DNS > Edit" and "Zone > Zone > Read".')
         setValidating(false)
         return
       }
@@ -140,10 +156,25 @@ export default function TunnelDashboardPage() {
     }
 
     try {
-      const [accountsRes, zonesRes] = await Promise.all([
-        tunnelApi.getAccounts(key),
-        tunnelApi.getZones(key),
+      let [accountsRes, zonesRes] = await Promise.all([
+        tunnelApi.getAccounts(key).catch(() => []),
+        tunnelApi.getZones(key).catch(() => []),
       ])
+
+      if (accountsRes.length === 0 && zonesRes.length > 0) {
+        const seen = new Set<string>()
+        const extracted: { id: string; name: string }[] = []
+        for (const z of zonesRes as any[]) {
+          if (z.account?.id && !seen.has(z.account.id)) {
+            seen.add(z.account.id)
+            extracted.push({ id: z.account.id, name: z.account.name || z.account.id })
+          }
+        }
+        if (extracted.length > 0) {
+          accountsRes = extracted
+        }
+      }
+
       setAccounts(accountsRes)
       setZones(zonesRes)
       if (accountsRes.length > 0) setSelectedAccount(accountsRes[0].id)
@@ -221,7 +252,7 @@ export default function TunnelDashboardPage() {
                 <div className="flex-1">
                   <h3 className="font-mono text-small font-bold text-text-primary mb-2">Create Your API Token</h3>
                   <p className="font-mono text-small text-text-secondary mb-3">
-                    Visit your Cloudflare dashboard to generate a new API token with the required permissions.
+                    Generate an API Token (not Global API Key) with custom permissions.
                   </p>
                   <a
                     href="https://dash.cloudflare.com/profile/api-tokens"
@@ -229,27 +260,37 @@ export default function TunnelDashboardPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 bg-bg-secondary border border-border-dark  font-mono text-small text-accent-lime hover:bg-border-dark transition-all"
                   >
-                    Open Cloudflare Dashboard <ExternalLink size={14} />
+                    Create API Token on Cloudflare <ExternalLink size={14} />
                   </a>
                 </div>
               </div>
 
               <div className="pt-4 border-t border-border-dark">
-                <p className="font-mono text-label uppercase tracking-wider text-text-primary mb-3">Required Permissions:</p>
-                <div className="space-y-2">
+                <p className="font-mono text-label uppercase tracking-wider text-text-primary mb-2">Step-by-Step Instructions:</p>
+                <p className="font-mono text-[12px] text-text-secondary mb-3">
+                  Click <strong>Create Token</strong> &rarr; <strong>Create Custom Token</strong> &rarr; add the 4 permissions below:
+                </p>
+                <div className="space-y-2 mb-4">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={14} className="text-accent-lime flex-shrink-0" />
-                    <span className="font-mono text-small text-text-secondary">Account → Cloudflare Tunnel → Edit</span>
+                    <span className="font-mono text-small text-text-secondary"><strong>Account</strong> &rarr; <strong>Cloudflare Tunnel</strong> &rarr; <strong>Edit</strong></span>
                   </div>
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={14} className="text-accent-lime flex-shrink-0" />
-                    <span className="font-mono text-small text-text-secondary">Zone → DNS → Edit</span>
+                    <span className="font-mono text-small text-text-secondary"><strong>Account</strong> &rarr; <strong>Account Settings</strong> &rarr; <strong>Read</strong></span>
                   </div>
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={14} className="text-accent-lime flex-shrink-0" />
-                    <span className="font-mono text-small text-text-secondary">Account → Account Settings → Read</span>
+                    <span className="font-mono text-small text-text-secondary"><strong>Zone</strong> &rarr; <strong>DNS</strong> &rarr; <strong>Edit</strong></span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={14} className="text-accent-lime flex-shrink-0" />
+                    <span className="font-mono text-small text-text-secondary"><strong>Zone</strong> &rarr; <strong>Zone</strong> &rarr; <strong>Read</strong></span>
                   </div>
                 </div>
+                <p className="font-mono text-[11px] text-text-secondary">
+                  Scope: Include <strong>All accounts</strong> and <strong>All zones</strong> (or the specific zone you wish to connect).
+                </p>
               </div>
             </div>
 
