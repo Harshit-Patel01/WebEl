@@ -257,6 +257,20 @@ func (h *wifiHandlers) getSavedNetworks(w http.ResponseWriter, r *http.Request) 
 	respondOK(w, networks)
 }
 
+// getCFToken extracts the Cloudflare API token/key from request headers or query
+func getCFToken(r *http.Request) string {
+	if token := r.Header.Get("X-CF-API-Token"); token != "" {
+		return token
+	}
+	if token := r.Header.Get("X-CF-API-Key"); token != "" {
+		return token
+	}
+	if auth := r.Header.Get("CF-Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimPrefix(auth, "Bearer ")
+	}
+	return r.URL.Query().Get("token")
+}
+
 // --- Tunnel handlers ---
 
 type tunnelHandlers struct {
@@ -286,9 +300,9 @@ func (h *tunnelHandlers) validateToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *tunnelHandlers) listAccounts(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
+	token := getCFToken(r)
 	if token == "" {
-		respondError(w, http.StatusBadRequest, "token query parameter required")
+		respondError(w, http.StatusBadRequest, "token query parameter or header required")
 		return
 	}
 
@@ -302,9 +316,9 @@ func (h *tunnelHandlers) listAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *tunnelHandlers) listZones(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
+	token := getCFToken(r)
 	if token == "" {
-		respondError(w, http.StatusBadRequest, "token query parameter required")
+		respondError(w, http.StatusBadRequest, "token query parameter or header required")
 		return
 	}
 
@@ -368,7 +382,7 @@ func (h *tunnelHandlers) getStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *tunnelHandlers) verifyAndCleanup(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 
 	if err := h.service.VerifyAndCleanupTunnel(r.Context(), apiKey); err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -394,9 +408,9 @@ func (h *tunnelHandlers) stopLocalTunnel(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *tunnelHandlers) deleteTunnel(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -441,9 +455,9 @@ func (h *tunnelHandlers) createRoute(w http.ResponseWriter, r *http.Request) {
 		body.LocalScheme = "http"
 	}
 
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -497,9 +511,9 @@ func (h *tunnelHandlers) deleteRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -565,9 +579,9 @@ func (h *tunnelHandlers) verifyDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -584,9 +598,9 @@ func (h *tunnelHandlers) verifyDNS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *tunnelHandlers) detectDrift(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -600,9 +614,9 @@ func (h *tunnelHandlers) detectDrift(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *tunnelHandlers) getStoredZones(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -615,9 +629,9 @@ func (h *tunnelHandlers) getStoredZones(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *tunnelHandlers) listAllTunnels(w http.ResponseWriter, r *http.Request) {
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
@@ -638,9 +652,9 @@ func (h *tunnelHandlers) stopRemoteTunnel(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	apiKey := r.Header.Get("X-CF-API-Key")
+	apiKey := getCFToken(r)
 	if apiKey == "" {
-		respondError(w, http.StatusBadRequest, "X-CF-API-Key header is required")
+		respondError(w, http.StatusBadRequest, "Cloudflare API token header is required")
 		return
 	}
 
