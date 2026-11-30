@@ -713,14 +713,6 @@ export default function DeployPage() {
                             npm script name from package.json (e.g. "start", "run dev", "run start:prod"). Defaults to "start".
                           </p>
                         </div>
-                        <div className="md:col-span-2 p-3 bg-accent-lime/10 border border-accent-lime/30 rounded">
-                          <p className="font-mono text-[11px] text-accent-lime font-bold mb-1">
-                            ⚡ Zero-Config Port Management
-                          </p>
-                          <p className="font-mono text-[10px] text-text-secondary leading-relaxed">
-                            OpenDeploy automatically detects your application's internal listening port and allocates an available host port. Internal and external ports can also be fine-tuned anytime after deployment from the Containers view.
-                          </p>
-                        </div>
                       </>
                     )}
                   </div>
