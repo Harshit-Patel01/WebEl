@@ -44,7 +44,7 @@ function TunnelConfigContent() {
   // Form state
   const [selectedZone, setSelectedZone] = useState('')
   const [subdomain, setSubdomain] = useState('')
-  const [localPort, setLocalPort] = useState('3000')
+  const [localPort, setLocalPort] = useState('80')
   const [localScheme, setLocalScheme] = useState('http')
   const [pathPrefix, setPathPrefix] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -140,7 +140,7 @@ function TunnelConfigContent() {
 
       // Reset form
       setSubdomain('')
-      setLocalPort('3000')
+      setLocalPort('80')
       setPathPrefix('')
       setShowAddForm(false)
 
@@ -507,14 +507,14 @@ function TunnelConfigContent() {
               <div className="grid grid-cols-2 gap-4 mb-4">
                 <div>
                   <label className="block font-mono text-label uppercase tracking-wider text-text-secondary mb-2">
-                    Local Port
+                    Local Port (Reverse Proxy)
                   </label>
                   <input
                     type="number"
                     value={localPort}
                     onChange={e => handlePortChange(e.target.value)}
                     className="w-full px-4 py-3 bg-bg-secondary border border-border-dark  font-mono text-small text-text-primary"
-                    placeholder="3000"
+                    placeholder="80"
                     min="1"
                     max="65535"
                   />

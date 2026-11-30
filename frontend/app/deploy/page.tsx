@@ -713,36 +713,12 @@ export default function DeployPage() {
                             npm script name from package.json (e.g. "start", "run dev", "run start:prod"). Defaults to "start".
                           </p>
                         </div>
-                        <div>
-                          <label className="block font-mono text-[11px] text-text-secondary mb-2">
-                            Service Internal Port
-                          </label>
-                          <input
-                            value={backendPort}
-                            onChange={e => setBackendPort(e.target.value)}
-                            disabled={deploying}
-                            type="number"
-                            className="w-full px-4 py-3 bg-bg-primary border border-border-dark  font-mono text-small text-text-primary disabled:opacity-50 focus:border-accent-lime focus:outline-none transition-colors"
-                            placeholder="8000"
-                          />
-                          <p className="mt-1.5 font-mono text-[10px] text-text-secondary">
-                            The internal port your app listens on. (A free external port will be mapped automatically)
+                        <div className="md:col-span-2 p-3 bg-accent-lime/10 border border-accent-lime/30 rounded">
+                          <p className="font-mono text-[11px] text-accent-lime font-bold mb-1">
+                            ⚡ Zero-Config Port Management
                           </p>
-                        </div>
-                        <div>
-                          <label className="block font-mono text-[11px] text-text-secondary mb-2">
-                            Host Port (Optional)
-                          </label>
-                          <input
-                            value={hostPort}
-                            onChange={e => setHostPort(e.target.value)}
-                            disabled={deploying}
-                            type="number"
-                            className="w-full px-4 py-3 bg-bg-primary border border-border-dark  font-mono text-small text-text-primary disabled:opacity-50 focus:border-accent-lime focus:outline-none transition-colors"
-                            placeholder="Auto-assign"
-                          />
-                          <p className="mt-1.5 font-mono text-[10px] text-text-secondary">
-                            Specific host port to map to. Leave blank for auto-assignment from the pool.
+                          <p className="font-mono text-[10px] text-text-secondary leading-relaxed">
+                            OpenDeploy automatically detects your application's internal listening port and allocates an available host port. Internal and external ports can also be fine-tuned anytime after deployment from the Containers view.
                           </p>
                         </div>
                       </>

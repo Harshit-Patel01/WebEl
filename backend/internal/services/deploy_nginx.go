@@ -52,6 +52,10 @@ func (d *DeployService) lookupExistingProxyPorts(domain string) (frontendPort, b
 	return frontendPort, backendPort
 }
 
+func (d *DeployService) ApplyNginxForDeploy(ctx context.Context, project *state.Project, domain, outputPath string, isBackend bool, frontendHostPort, backendHostPort int) (int, error) {
+	return d.applyNginxForDeploy(ctx, project, domain, outputPath, isBackend, frontendHostPort, backendHostPort)
+}
+
 func (d *DeployService) applyNginxForDeploy(ctx context.Context, project *state.Project, domain, outputPath string, isBackend bool, frontendHostPort, backendHostPort int) (int, error) {
 	if d.nginx == nil {
 		return 0, fmt.Errorf("nginx service not configured")

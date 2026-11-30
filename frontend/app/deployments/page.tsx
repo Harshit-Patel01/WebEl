@@ -325,24 +325,14 @@ export default function DeploymentsPage() {
     setTunnelProjectId(projectId)
     setShowTunnelModal(true)
     setTunnelDomain('')
-    setTunnelPort('')
+    // Cloudflare Tunnel routes should point to host Nginx port 80 so requests
+    // are securely routed to the application through host reverse proxy rules
+    setTunnelPort('80')
     setTunnelScheme('http')
 
-    // Auto-detect port from container if available
     const project = projects.find(p => p.id === projectId)
-    if (project) {
-      const projectContainers = containers[projectId] || []
-      const container = projectContainers[0]
-      if (container?.port_mappings) {
-        try {
-          const mapping = JSON.parse(container.port_mappings)
-          if (mapping.host) {
-            setTunnelPort(mapping.host)
-          }
-        } catch (e) {
-          // Ignore parse errors
-        }
-      }
+    if (project && project.domain) {
+      setTunnelDomain(project.domain)
     }
   }
 
@@ -1070,19 +1060,19 @@ export default function DeploymentsPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block font-mono text-label uppercase tracking-wider text-text-secondary mb-2">
-                      Local Port
+                      Local Port (Reverse Proxy)
                     </label>
                     <input
                       type="number"
                       value={tunnelPort}
                       onChange={e => setTunnelPort(e.target.value)}
-                      placeholder="8000"
+                      placeholder="80"
                       min="1"
                       max="65535"
                       className="w-full px-4 py-3 bg-bg-primary border border-border-dark  font-mono text-small text-text-primary focus:outline-none focus:border-accent-lime"
                     />
                     <p className="mt-1 font-mono text-label text-text-secondary">
-                      {tunnelPort && `Port ${tunnelPort} will be exposed`}
+                      Defaults to 80 (Nginx reverse proxy). Traffic routes safely to your app container.
                     </p>
                   </div>
                   <div>

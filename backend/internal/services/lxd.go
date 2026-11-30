@@ -780,10 +780,20 @@ func (l *LXDService) SetupPortProxy(ctx context.Context, containerID string, con
 		zap.Int("hostPort", hostPort),
 	)
 
+	deviceName := fmt.Sprintf("proxy-%d", containerPort)
+
+	// Clean up any existing device with this name first to prevent collision
+	_, _ = l.runner.Run(ctx, exec.RunOpts{
+		JobType: "lxd_proxy_remove_existing",
+		Command: "lxc",
+		Args:    []string{"config", "device", "remove", containerID, deviceName},
+		Timeout: 5 * time.Second,
+	})
+
 	// Add proxy device to container
 	args := []string{
 		"config", "device", "add", containerID,
-		fmt.Sprintf("proxy-%d", containerPort),
+		deviceName,
 		"proxy",
 		// Bind to loopback only: apps are reached through the host nginx
 		// (domain-routed) and must not be exposed as IP:port on the LAN.
@@ -803,7 +813,6 @@ func (l *LXDService) SetupPortProxy(ctx context.Context, containerID string, con
 	}
 
 	if !result.Success {
-		// Log the error output
 		var errMsg string
 		for _, line := range result.Lines {
 			if line.Stream == "stderr" {
@@ -817,7 +826,7 @@ func (l *LXDService) SetupPortProxy(ctx context.Context, containerID string, con
 }
 
 // UpdatePortMapping changes the host and/or container port mapping for a running container.
-// It removes the old proxy device and adds a new one with the updated ports.
+// It removes the old proxy device (if it exists) and adds a new one with the updated ports.
 func (l *LXDService) UpdatePortMapping(ctx context.Context, containerID string, oldContainerPort, newContainerPort, newHostPort int) error {
 	l.logger.Info("updating port mapping",
 		zap.String("containerId", containerID),
@@ -829,24 +838,21 @@ func (l *LXDService) UpdatePortMapping(ctx context.Context, containerID string, 
 	oldDeviceName := fmt.Sprintf("proxy-%d", oldContainerPort)
 	newDeviceName := fmt.Sprintf("proxy-%d", newContainerPort)
 
-	// Remove the existing proxy device
-	removeResult, removeErr := l.runner.Run(ctx, exec.RunOpts{
+	// Remove old proxy device (do not fail if device doesn't exist)
+	_, _ = l.runner.Run(ctx, exec.RunOpts{
 		JobType: "lxd_proxy_remove",
 		Command: "lxc",
 		Args:    []string{"config", "device", "remove", containerID, oldDeviceName},
-		Timeout: 10 * time.Second,
+		Timeout: 5 * time.Second,
 	})
 
-	if removeErr != nil || (removeResult != nil && !removeResult.Success) {
-		var errMsg string
-		if removeResult != nil {
-			for _, line := range removeResult.Lines {
-				if line.Stream == "stderr" {
-					errMsg += line.Text + "\n"
-				}
-			}
-		}
-		return fmt.Errorf("failed to remove old port proxy: %s (error: %v)", errMsg, removeErr)
+	if oldDeviceName != newDeviceName {
+		_, _ = l.runner.Run(ctx, exec.RunOpts{
+			JobType: "lxd_proxy_remove",
+			Command: "lxc",
+			Args:    []string{"config", "device", "remove", containerID, newDeviceName},
+			Timeout: 5 * time.Second,
+		})
 	}
 
 	// Add the new proxy device with updated ports

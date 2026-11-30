@@ -1577,6 +1577,7 @@ type containerHandlers struct {
 	service *services.ContainerService
 	db      *state.DB
 	lxd     *services.LXDService
+	deploy  *services.DeployService
 }
 
 func (h *containerHandlers) listContainers(w http.ResponseWriter, r *http.Request) {
@@ -1732,6 +1733,13 @@ func (h *containerHandlers) updatePortMapping(w http.ResponseWriter, r *http.Req
 	if err := h.db.UpdateContainer(container); err != nil {
 		respondError(w, http.StatusInternalServerError, fmt.Sprintf("failed to update container record: %s", err.Error()))
 		return
+	}
+
+	// If the container's project has a domain, re-sync Nginx config so it routes to the new host port
+	if h.deploy != nil && container.ProjectID != "" {
+		if proj, err := h.db.GetProject(container.ProjectID); err == nil && proj != nil && proj.Domain != "" {
+			_, _ = h.deploy.ApplyNginxForDeploy(r.Context(), proj, proj.Domain, "", true, 0, newHostPort)
+		}
 	}
 
 	respondOK(w, map[string]interface{}{

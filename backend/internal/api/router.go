@@ -88,7 +88,7 @@ func NewRouter(cfg *config.Config, db *state.DB, hub *ws.Hub, runner *exec.Runne
 	jobH := &jobHandlers{db: db, runner: runner}
 	envH := &envHandlers{db: db}
 	internetH := &internetHandlers{service: internetSvc}
-	containerH := &containerHandlers{service: containerSvc, db: db, lxd: lxdSvc}
+	containerH := &containerHandlers{service: containerSvc, db: db, lxd: lxdSvc, deploy: deploySvc}
 	deployLogH := &deployLogHandlers{db: db}
 	sseH := &sseHandlers{db: db, logger: logger}
 	cleanupH := &cleanupHandlers{service: cleanupSvc}

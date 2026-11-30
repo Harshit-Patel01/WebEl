@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -568,6 +569,16 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 			}
 			logToDB("stdout", "Backend service started (managed by PM2)")
 
+			// Auto-detect actual listening container port if not manually pinned
+			detectedBackendPort := d.detectContainerListeningPort(deployCtx, backendContainerInfo.ID, backendContainerPort)
+			if detectedBackendPort != backendContainerPort {
+				logToDB("stdout", fmt.Sprintf("Auto-detected application listening port: %d (was %d). Updating proxy...", detectedBackendPort, backendContainerPort))
+				backendContainerPort = detectedBackendPort
+				_ = d.lxd.UpdatePortMapping(deployCtx, backendContainerInfo.ID, backendContainerPort, backendContainerPort, backendHostPort)
+			} else {
+				logToDB("stdout", fmt.Sprintf("Confirmed application listening on port: %d", backendContainerPort))
+			}
+
 			// Save both containers to database
 			d.promoteContainer(frontendContainerInfo, project.ID, fmt.Sprintf(`{"host":"%d","container":"80"}`, frontendHostPort))
 			d.promoteContainer(backendContainerInfo, project.ID, fmt.Sprintf(`{"host":"%d","container":"%d"}`, backendHostPort, backendContainerPort))
@@ -1077,6 +1088,16 @@ func (d *DeployService) DeployWithOptions(ctx context.Context, project *state.Pr
 					return
 				}
 				logToDB("stdout", "Backend service started (managed by PM2)")
+
+				// Auto-detect actual listening container port if backend
+				detectedPort := d.detectContainerListeningPort(deployCtx, containerInfo.ID, containerPort)
+				if detectedPort != containerPort {
+					logToDB("stdout", fmt.Sprintf("Auto-detected application listening port: %d (was %d). Updating proxy...", detectedPort, containerPort))
+					containerPort = detectedPort
+					_ = d.lxd.UpdatePortMapping(deployCtx, containerInfo.ID, containerPort, containerPort, hostPort)
+				} else {
+					logToDB("stdout", fmt.Sprintf("Confirmed application listening on port: %d", containerPort))
+				}
 			} else {
 				// For frontend, serve static files via PM2
 				d.broadcastPhase(deployID, "service", "Configuring PM2 serve...")
@@ -1339,6 +1360,57 @@ func (d *DeployService) removeStaleCreatingContainers(projectID, keepID, lxdName
 			}
 		}
 	}
+}
+
+// detectContainerListeningPort inspects the running container's network stack to find
+// which TCP port the application process is listening on.
+func (d *DeployService) detectContainerListeningPort(ctx context.Context, containerID string, defaultPort int) int {
+	// Query listening TCP sockets inside the container
+	// We check across both IPv4 and IPv6 sockets, excluding well-known system ports like SSH (22)
+	portRegex := regexp.MustCompile(`(?::|\s)(\d{2,5})\s+.*LISTEN`)
+
+	for attempt := 0; attempt < 8; attempt++ {
+		cmdResult, err := d.lxd.RunCommandInContainer(ctx, containerID, "netstat -tlpn 2>/dev/null || ss -tlpn 2>/dev/null")
+		if err == nil && cmdResult != nil && cmdResult.ExitCode == 0 {
+			detectedPorts := []int{}
+			for _, line := range cmdResult.Lines {
+				text := strings.TrimSpace(line.Text)
+				if !strings.Contains(text, "LISTEN") {
+					continue
+				}
+				// Skip SSH port 22 or internal system services
+				if strings.Contains(text, ":22 ") || strings.HasSuffix(text, ":22") {
+					continue
+				}
+				matches := portRegex.FindStringSubmatch(text)
+				if len(matches) == 2 {
+					if p, parseErr := strconv.Atoi(matches[1]); parseErr == nil && p > 0 && p != 22 && p <= 65535 {
+						detectedPorts = append(detectedPorts, p)
+					}
+				}
+			}
+
+			// If we found listening ports, pick the most appropriate one
+			if len(detectedPorts) > 0 {
+				// If defaultPort is among the detected ports, prefer it
+				for _, p := range detectedPorts {
+					if p == defaultPort {
+						return p
+					}
+				}
+				// Otherwise return the first detected application port
+				return detectedPorts[0]
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return defaultPort
+		case <-time.After(1 * time.Second):
+		}
+	}
+
+	return defaultPort
 }
 
 func (d *DeployService) failDeploy(deploy *state.Deploy, errMsg string) {
