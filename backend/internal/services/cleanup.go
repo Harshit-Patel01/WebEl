@@ -547,26 +547,43 @@ func (c *CleanupService) DeleteProject(ctx context.Context, projectID string) er
 	}
 
 	if project.Domain != "" {
-		c.logger.Info("removing nginx site config", zap.String("domain", project.Domain))
-		sitesAvailable := "/etc/nginx/sites-available"
-		sitesEnabled := "/etc/nginx/sites-enabled"
-		for _, name := range []string{project.Domain, "frontend-" + project.Domain, "backend-" + project.Domain} {
-			os.Remove(filepath.Join(sitesEnabled, name))
-			os.Remove(filepath.Join(sitesAvailable, name))
-			c.runner.Run(ctx, exec.RunOpts{
-				JobType: "nginx_delete",
-				Command: "/usr/bin/sudo",
-				Args:    []string{"/usr/bin/rm", "-f", filepath.Join(sitesEnabled, name), filepath.Join(sitesAvailable, name)},
-				Timeout: 5 * time.Second,
-			})
+		// Only delete the nginx site config if no other active project is using this domain
+		domainInUse := false
+		if allProjects, err := c.db.ListProjects(); err == nil {
+			for _, p := range allProjects {
+				if p.ID != projectID && p.Domain == project.Domain {
+					domainInUse = true
+					break
+				}
+			}
 		}
-		if res, err := c.runner.Run(ctx, exec.RunOpts{
-			JobType: "nginx_reload",
-			Command: "/usr/bin/sudo",
-			Args:    []string{"/usr/bin/systemctl", "reload", "nginx"},
-			Timeout: 10 * time.Second,
-		}); err != nil || (res != nil && !res.Success) {
-			c.logger.Error("nginx reload failed", zap.Error(err))
+
+		if !domainInUse {
+			c.logger.Info("removing nginx site config", zap.String("domain", project.Domain))
+			sitesAvailable := "/etc/nginx/sites-available"
+			sitesEnabled := "/etc/nginx/sites-enabled"
+			for _, name := range []string{project.Domain, "frontend-" + project.Domain, "backend-" + project.Domain} {
+				os.Remove(filepath.Join(sitesEnabled, name))
+				os.Remove(filepath.Join(sitesAvailable, name))
+				c.runner.Run(ctx, exec.RunOpts{
+					JobType: "nginx_delete",
+					Command: "/usr/bin/sudo",
+					Args:    []string{"/usr/bin/rm", "-f", filepath.Join(sitesEnabled, name), filepath.Join(sitesAvailable, name)},
+					Timeout: 5 * time.Second,
+				})
+			}
+			if res, err := c.runner.Run(ctx, exec.RunOpts{
+				JobType: "nginx_reload",
+				Command: "/usr/bin/sudo",
+				Args:    []string{"/usr/bin/systemctl", "reload", "nginx"},
+				Timeout: 10 * time.Second,
+			}); err != nil || (res != nil && !res.Success) {
+				c.logger.Error("nginx reload failed", zap.Error(err))
+			}
+		} else {
+			c.logger.Info("preserving nginx site config: domain in use by another project",
+				zap.String("domain", project.Domain),
+			)
 		}
 	}
 	if sites, err := c.db.ListNginxSites(); err == nil {
